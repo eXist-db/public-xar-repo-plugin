@@ -57,6 +57,7 @@ public class ResolveMojo extends AbstractMojo {
 
         @Override
         public void connectFailed(final URI uri, final SocketAddress socketAddress, final IOException exception) {
+            // intentionally empty
         }
     };
 
