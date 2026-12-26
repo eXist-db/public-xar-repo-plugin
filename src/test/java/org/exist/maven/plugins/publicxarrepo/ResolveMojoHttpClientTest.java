@@ -4,13 +4,15 @@ import com.evolvedbinary.j8fu.lazy.LazyVal;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import org.apache.maven.api.plugin.testing.InjectMojo;
+import org.apache.maven.api.plugin.testing.MojoTest;
 import org.apache.maven.plugin.MojoFailureException;
-import org.apache.maven.plugin.testing.AbstractMojoTestCase;
+import org.junit.jupiter.api.Test;
 import org.apache.maven.settings.Proxy;
 
-import java.io.File;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
 import java.net.InetSocketAddress;
 import java.net.ProxySelector;
 import java.nio.charset.StandardCharsets;
@@ -23,18 +25,19 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 
-public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@MojoTest
+public class ResolveMojoHttpClientTest {
 
     private static final String PACKAGE_CONTENT = "fake-xar-content";
     private static final String PACKAGE_PATH = "dashboard-1.0.0.xar";
 
-    @Override
-    protected void setUp() throws Exception {
-        getContainer().getContext().put("project.groupId", "blah");
-        super.setUp();
-    }
-
-    public void testResolvesMetadataAndPackageThroughRedirects() throws Exception {
+    @Test
+    @InjectMojo(goal = "resolve", pom = "src/test/resources/unit/resolve-basic-test/pom.xml")
+    public void testResolvesMetadataAndPackageThroughRedirects(final ResolveMojo mojo) throws Exception {
         final AtomicInteger metadataRequests = new AtomicInteger();
         final AtomicInteger packageRequests = new AtomicInteger();
         final AtomicInteger redirects = new AtomicInteger();
@@ -66,7 +69,7 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
 
         try {
             final Path outputDirectory = Files.createTempDirectory("resolve-http-redirect-test");
-            final ResolveMojo mojo = lookupConfiguredMojo(serverRepoUri(server), outputDirectory);
+            lookupConfiguredMojo(mojo, serverRepoUri(server), outputDirectory);
             mojo.execute();
 
             assertEquals(1, metadataRequests.get());
@@ -79,7 +82,9 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
         }
     }
 
-    public void testRetriesServerErrors() throws Exception {
+    @Test
+    @InjectMojo(goal = "resolve", pom = "src/test/resources/unit/resolve-basic-test/pom.xml")
+    public void testRetriesServerErrors(final ResolveMojo mojo) throws Exception {
         final AtomicInteger metadataRequests = new AtomicInteger();
         final String infoXml = packageInfoXml();
         final HttpServer server = startServer(exchange -> {
@@ -99,7 +104,7 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
 
         try {
             final Path outputDirectory = Files.createTempDirectory("resolve-http-retry-test");
-            final ResolveMojo mojo = lookupConfiguredMojo(serverRepoUri(server), outputDirectory);
+            lookupConfiguredMojo(mojo, serverRepoUri(server), outputDirectory);
             mojo.execute();
 
             assertEquals(2, metadataRequests.get());
@@ -109,7 +114,9 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
         }
     }
 
-    public void testDoesNotRetryClientErrors() throws Exception {
+    @Test
+    @InjectMojo(goal = "resolve", pom = "src/test/resources/unit/resolve-basic-test/pom.xml")
+    public void testDoesNotRetryClientErrors(final ResolveMojo mojo) throws Exception {
         final AtomicInteger metadataRequests = new AtomicInteger();
         final HttpServer server = startServer(exchange -> {
             metadataRequests.incrementAndGet();
@@ -118,20 +125,18 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
 
         try {
             final Path outputDirectory = Files.createTempDirectory("resolve-http-client-error-test");
-            final ResolveMojo mojo = lookupConfiguredMojo(serverRepoUri(server), outputDirectory);
-            try {
-                mojo.execute();
-                fail("expected failure when metadata endpoint returns HTTP 404");
-            } catch (final MojoFailureException e) {
-                assertTrue(e.getMessage().contains("remote repo is unreachable"));
-            }
+            lookupConfiguredMojo(mojo, serverRepoUri(server), outputDirectory);
+            final MojoFailureException exception = assertThrows(MojoFailureException.class, mojo::execute);
+            assertTrue(exception.getMessage().contains("remote repo is unreachable"));
             assertEquals(1, metadataRequests.get());
         } finally {
             server.stop(0);
         }
     }
 
-    public void testDoesNotUseAmbientProxyWhenMavenHasNoProxy() throws Exception {
+    @Test
+    @InjectMojo(goal = "resolve", pom = "src/test/resources/unit/resolve-basic-test/pom.xml")
+    public void testDoesNotUseAmbientProxyWhenMavenHasNoProxy(final ResolveMojo mojo) throws Exception {
         final ProxySelector originalProxySelector = ProxySelector.getDefault();
         ProxySelector.setDefault(new ProxySelector() {
             @Override
@@ -149,7 +154,7 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
 
         try {
             final Path outputDirectory = Files.createTempDirectory("resolve-http-no-proxy-test");
-            final ResolveMojo mojo = lookupConfiguredMojo(serverRepoUri(server), outputDirectory);
+            lookupConfiguredMojo(mojo, serverRepoUri(server), outputDirectory);
             mojo.execute();
 
             assertTrue(Files.exists(outputDirectory.resolve(PACKAGE_PATH)));
@@ -159,7 +164,9 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
         }
     }
 
-    public void testUsesMavenProxyAndScopesCredentialsToIt() throws Exception {
+    @Test
+    @InjectMojo(goal = "resolve", pom = "src/test/resources/unit/resolve-basic-test/pom.xml")
+    public void testUsesMavenProxyAndScopesCredentialsToIt(final ResolveMojo mojo) throws Exception {
         final String expectedAuthorization = "Basic " + Base64.getEncoder().encodeToString(
                 "proxy-user:proxy-pass".getBytes(StandardCharsets.UTF_8));
         final AtomicInteger proxyChallenges = new AtomicInteger();
@@ -188,7 +195,7 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
 
         try {
             final Path outputDirectory = Files.createTempDirectory("resolve-http-proxy-test");
-            final ResolveMojo mojo = lookupConfiguredMojo("http://proxy-target.invalid/repo", outputDirectory);
+            lookupConfiguredMojo(mojo, "http://proxy-target.invalid/repo", outputDirectory);
             final Proxy proxy = new Proxy();
             proxy.setActive(true);
             proxy.setProtocol("http");
@@ -196,11 +203,11 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
             proxy.setPort(proxyServer.getAddress().getPort());
             proxy.setUsername("proxy-user");
             proxy.setPassword("proxy-pass");
-            setVariableValueToObject(mojo, "proxies", new LazyVal<>(() -> Collections.singletonList(proxy)));
+            setField(mojo, "proxies", new LazyVal<>(() -> Collections.singletonList(proxy)));
 
             mojo.execute();
 
-            assertTrue("proxy should challenge unauthenticated requests", proxyChallenges.get() > 0);
+            assertTrue(proxyChallenges.get() > 0, "proxy should challenge unauthenticated requests");
             assertTrue(authorizedPaths.contains("/repo/find"));
             assertTrue(authorizedPaths.contains("/repo/public/" + PACKAGE_PATH));
             assertTrue(Files.exists(outputDirectory.resolve(PACKAGE_PATH)));
@@ -209,21 +216,34 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
         }
     }
 
-    private ResolveMojo lookupConfiguredMojo(final String repoUri, final Path outputDirectory) throws Exception {
-        final File testPom = new File(getBasedir(), "src/test/resources/unit/resolve-basic-test/pom.xml");
-        final ResolveMojo mojo = (ResolveMojo) lookupMojo("resolve", testPom);
-        setVariableValueToObject(mojo, "repoUri", repoUri);
-        setVariableValueToObject(mojo, "existDbVersion", "6.0.0");
-        setVariableValueToObject(mojo, "cache", Boolean.FALSE);
-        setVariableValueToObject(mojo, "outputDirectory", outputDirectory.toFile());
-        setVariableValueToObject(mojo, "packages", Collections.singletonList(newPackage("dashboard")));
-        return mojo;
+    private void lookupConfiguredMojo(final ResolveMojo mojo, final String repoUri, final Path outputDirectory)
+            throws Exception {
+        setField(mojo, "repoUri", repoUri);
+        setField(mojo, "existDbVersion", "6.0.0");
+        setField(mojo, "cache", Boolean.FALSE);
+        setField(mojo, "outputDirectory", outputDirectory.toFile());
+        setField(mojo, "packages", Collections.singletonList(newPackage("dashboard")));
     }
 
     private Package newPackage(final String abbrev) throws Exception {
         final Package pkg = new Package();
-        setVariableValueToObject(pkg, "abbrev", abbrev);
+        setField(pkg, "abbrev", abbrev);
         return pkg;
+    }
+
+    private static void setField(final Object object, final String name, final Object value) throws Exception {
+        Class<?> type = object.getClass();
+        while (type != null) {
+            try {
+                final Field field = type.getDeclaredField(name);
+                field.setAccessible(true);
+                field.set(object, value);
+                return;
+            } catch (final NoSuchFieldException e) {
+                type = type.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(name);
     }
 
     private HttpServer startRepositoryServer(final String infoXml) throws IOException {

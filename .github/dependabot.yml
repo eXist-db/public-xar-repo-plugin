@@ -10,7 +10,8 @@ updates:
       test-dependencies:
         dependency-type: development
         patterns:
-          - "junit:*"
+          - "org.junit.jupiter:*"
+          - "org.junit.platform:*"
           - "org.slf4j:*"
           - "org.apache.maven.plugin-testing:*"
           - "org.apache.maven:maven-compat"

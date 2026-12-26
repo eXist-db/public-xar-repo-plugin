@@ -42,7 +42,8 @@ For example if you wanted to download the latest version of the `functx` and `ma
 
 ## Building
 
-Requirements: Java 11+, Apache Maven 3.3+, Git.
+Requirements: Java 17+ and Apache Maven 3.6.3+ to build and test (JUnit 6 requires Java 17+), Git.
+The plugin's production classes remain compiled for Java 11 and can be run with Java 11+.
 
 ```bash
 mvn verify

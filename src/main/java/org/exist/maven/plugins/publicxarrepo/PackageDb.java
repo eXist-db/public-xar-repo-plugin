@@ -59,6 +59,7 @@ public class PackageDb {
         try (final FileInputStream is = new FileInputStream(packageDb.toFile())) {
             final List<PackageInfo> packageInfos = new ArrayList<>();
 
+            // DW: can this be put into try-with-resources?
             final FileLock lock = is.getChannel().lock(0L, Long.MAX_VALUE, true);
             try {
                 withPackages(is, packageElem -> {
@@ -68,7 +69,7 @@ public class PackageDb {
                     if (abbrevName.getName().isPresent()) {
                         matches = abbrevName.getName().get().equals(packageElem.getAttribute("name"));
                     }
-                    if (matches == false && abbrevName.getAbbrev().isPresent()) {
+                    if (!matches && abbrevName.getAbbrev().isPresent()) {
                         matches = abbrevName.getAbbrev().get().equals(packageElem.getAttribute("abbrev"));
                     }
 
@@ -102,6 +103,8 @@ public class PackageDb {
         final Path packageDb = dir.resolve(PACKAGE_DB_FILENAME);
 
         try (final RandomAccessFile randomAccessFile = new RandomAccessFile(packageDb.toFile(), "rw")) {
+
+            // DW: can this be put into try-with-resources?
             final FileLock lock = randomAccessFile.getChannel().lock();
             try {
 

@@ -3,8 +3,6 @@ import java.nio.file.Path
 import java.security.DigestInputStream
 import java.security.MessageDigest
 
-import static org.junit.Assert.assertEquals
-
 final String GROUP_ID = "org.expath.pkg.it"
 final String ARTIFACT_ID = "xquery-library"
 final String VERSION = "1.0.0"
@@ -27,7 +25,7 @@ if (!Files.exists(functxXar)) {
 // Files.newInputStream + withCloseable instead of Path.withInputStream: the
 // groovy-nio extension methods are not on maven-invoker-plugin's Groovy runtime
 Files.newInputStream(functxXar).withCloseable { actualIs ->
-    assertEquals("da85074ce5edbeceeaa56c431b7f551e6862dfd83b901670072b6b683266e74f", checksum(actualIs))
+    assert checksum(actualIs) == "da85074ce5edbeceeaa56c431b7f551e6862dfd83b901670072b6b683266e74f"
 }
 
 def checksum(final InputStream is) {
