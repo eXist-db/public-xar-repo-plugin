@@ -399,11 +399,10 @@ public class ResolveMojo extends AbstractMojo {
     }
 
     protected String getPackageUri(final PackageInfo pkgInfo) {
-        final StringBuilder builder = new StringBuilder();
-        builder.append(getRepoUri());
-        builder.append("/public/");
-        builder.append(pkgInfo.getPath());
-        return builder.toString();
+        String builder = getRepoUri() +
+                "/public/" +
+                pkgInfo.getPath();
+        return builder;
     }
 
     protected String getRepoUri() {

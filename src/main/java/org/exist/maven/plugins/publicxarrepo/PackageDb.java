@@ -41,8 +41,8 @@ import static org.exist.maven.plugins.publicxarrepo.PackageInfo.METADATA_FILE_EX
 import static org.exist.maven.plugins.publicxarrepo.XmlUtils.DOCUMENT_BUILDER_FACTORY;
 
 /**
- * Just a mapping from either {@link Package#abbrev} or {@link Package#name} to {@link PackageInfo#path}.
- *
+ * Just a mapping from either {@link Package#getAbbrev()} or {@link Package#getName()} to {@link PackageInfo#getPath()}.
+ * <p>
  * Used by the {@link CacheManager}.
  */
 public class PackageDb {
@@ -112,7 +112,7 @@ public class PackageDb {
                 final Map<Either<String, String>, Set<String>> db;
                 if (randomAccessFile.length() > 0) {
                     // NOTE: no need to close as opened on file descriptor, we also shield against loadDb closing the stream
-                    final InputStream is = new CloseShieldInputStream(new FileInputStream(randomAccessFile.getFD()));
+                    final InputStream is = CloseShieldInputStream.wrap(new FileInputStream(randomAccessFile.getFD()));
                     db = loadDb(is);
                 } else {
                     // new db
