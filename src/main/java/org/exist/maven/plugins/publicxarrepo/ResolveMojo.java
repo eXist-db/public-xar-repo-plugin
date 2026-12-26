@@ -1,8 +1,6 @@
 package org.exist.maven.plugins.publicxarrepo;
 
 import com.evolvedbinary.j8fu.lazy.LazyVal;
-
-
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
@@ -103,7 +101,7 @@ public class ResolveMojo extends AbstractMojo {
                 throw new MojoFailureException("Each configured package must have a `name` or `abbrev`");
             }
 
-            getLog().info("Attempting to resolve package: " + pkg.toString());
+            getLog().info("Attempting to resolve package: " + pkg);
 
             resolvePackage(pkg);
         }
@@ -171,7 +169,7 @@ public class ResolveMojo extends AbstractMojo {
     private CacheManager newCacheManager() throws IOException {
         final Path cacheDir = Optional.ofNullable(cacheDirectory).map(File::toPath)
                 .orElseGet(() -> Paths.get(this.session.getLocalRepository().getBasedir()).resolve(".cache").resolve("public-xar-repo-plugin"));
-        getLog().debug("Cache is: " + cacheDir.toAbsolutePath().toString());
+        getLog().debug("Cache is: " + cacheDir.toAbsolutePath());
         Files.createDirectories(cacheDir);
         return new CacheManager(cacheDir, getLog());
     }
@@ -225,10 +223,10 @@ public class ResolveMojo extends AbstractMojo {
         return true;
     }
 
-    private Path moveFile(Path source, Path target) throws IOException {
+    private Path moveFile(final Path source, final Path target) throws IOException {
         try {
             return Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException notSupported) {
+        } catch (final AtomicMoveNotSupportedException notSupported) {
             getLog().debug("Atomic move from: " + source + " to " + target + " failed. Retrying with non-atomic move...");
             return Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
@@ -333,7 +331,7 @@ public class ResolveMojo extends AbstractMojo {
                 }
                 final Document document = builder.parse(is);
                 final Element root = document.getDocumentElement();
-                if (root == null || !root.getLocalName().equals("found")) {
+                if (root == null || !"found".equals(root.getLocalName())) {
                     throw new MojoExecutionException("Received package info is invalid");
                 }
 

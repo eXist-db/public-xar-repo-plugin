@@ -16,11 +16,23 @@ import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.transform.TransformerException;
 import javax.xml.transform.stream.StreamResult;
-import java.io.*;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import static com.evolvedbinary.j8fu.Either.Left;
 import static com.evolvedbinary.j8fu.Either.Right;
@@ -139,11 +151,7 @@ public class PackageDb {
 
     private static void addToDb(final Map<Either<String, String>, Set<String>> db,
             final Either<String, String> key, final PackageInfo pkgInfo) {
-        Set<String> currentEntry = db.get(key);
-        if (currentEntry == null) {
-            currentEntry = new LinkedHashSet<>();
-            db.put(key, currentEntry);
-        }
+        final Set<String> currentEntry = db.computeIfAbsent(key, k -> new LinkedHashSet<>());
         currentEntry.add(pkgInfo.getPath() + METADATA_FILE_EXTENSION);
     }
 

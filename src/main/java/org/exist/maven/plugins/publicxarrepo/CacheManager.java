@@ -122,12 +122,9 @@ public class CacheManager {
     public void put(final Package pkg, final PackageInfo pkgInfo, final Path path) throws IOException {
         final Path destFile = dir.resolve(path.getFileName());
         try (final FileOutputStream os = new FileOutputStream(destFile.toFile(), false)) {
-            final FileLock lock = os.getChannel().lock();
-            try {
+            try (final FileLock lock = os.getChannel().lock()) {
                 Files.copy(path, os);
                 serialize(pkgInfo, destFile.resolveSibling(destFile.getFileName().toString() + METADATA_FILE_EXTENSION));
-            } finally {
-                lock.close();
             }
         }
         PackageDb.addPackageInfo(dir, getAbbrevAndOrName(pkg), pkgInfo);

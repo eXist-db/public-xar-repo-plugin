@@ -41,20 +41,26 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
         final String infoXml = packageInfoXml();
         final HttpServer server = startServer(exchange -> {
             final String path = exchange.getRequestURI().getPath();
-            if (path.equals("/repo/find")) {
-                redirects.incrementAndGet();
-                redirect(exchange, "/find?" + exchange.getRequestURI().getRawQuery());
-            } else if (path.equals("/find")) {
-                metadataRequests.incrementAndGet();
-                respond(exchange, 200, infoXml);
-            } else if (path.equals("/repo/public/" + PACKAGE_PATH)) {
-                redirects.incrementAndGet();
-                redirect(exchange, "/public/" + PACKAGE_PATH);
-            } else if (path.equals("/public/" + PACKAGE_PATH)) {
-                packageRequests.incrementAndGet();
-                respond(exchange, 200, PACKAGE_CONTENT);
-            } else {
-                respond(exchange, 404, "not found");
+            switch (path) {
+                case "/repo/find":
+                    redirects.incrementAndGet();
+                    redirect(exchange, "/find?" + exchange.getRequestURI().getRawQuery());
+                    break;
+                case "/find":
+                    metadataRequests.incrementAndGet();
+                    respond(exchange, 200, infoXml);
+                    break;
+                case "/repo/public/" + PACKAGE_PATH:
+                    redirects.incrementAndGet();
+                    redirect(exchange, "/public/" + PACKAGE_PATH);
+                    break;
+                case "/public/" + PACKAGE_PATH:
+                    packageRequests.incrementAndGet();
+                    respond(exchange, 200, PACKAGE_CONTENT);
+                    break;
+                default:
+                    respond(exchange, 404, "not found");
+                    break;
             }
         });
 
@@ -67,7 +73,7 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
             assertEquals(1, packageRequests.get());
             assertEquals(2, redirects.get());
             assertEquals(PACKAGE_CONTENT,
-                    new String(Files.readAllBytes(outputDirectory.resolve(PACKAGE_PATH)), StandardCharsets.UTF_8));
+                    Files.readString(outputDirectory.resolve(PACKAGE_PATH)));
         } finally {
             server.stop(0);
         }
@@ -78,7 +84,7 @@ public class ResolveMojoHttpClientTest extends AbstractMojoTestCase {
         final String infoXml = packageInfoXml();
         final HttpServer server = startServer(exchange -> {
             final String path = exchange.getRequestURI().getPath();
-            if (path.equals("/repo/find")) {
+            if ("/repo/find".equals(path)) {
                 if (metadataRequests.incrementAndGet() == 1) {
                     respond(exchange, 503, "temporarily unavailable");
                 } else {

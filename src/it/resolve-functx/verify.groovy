@@ -1,10 +1,9 @@
-
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.DigestInputStream
 import java.security.MessageDigest
 
-import static org.junit.Assert.*
+import static org.junit.Assert.assertEquals
 
 final String GROUP_ID = "org.expath.pkg.it"
 final String ARTIFACT_ID = "xquery-library"
