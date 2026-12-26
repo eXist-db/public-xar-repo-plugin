@@ -20,9 +20,6 @@ updates:
       maven-plugin-tools:
         patterns:
           - "org.apache.maven.plugin-tools:*"
-      apache-httpclient:
-        patterns:
-          - "org.apache.httpcomponents:*"
       maven-build-plugins:
         patterns:
           - "org.apache.maven.plugins:*"
