@@ -1,0 +1,208 @@
+package org.exist.maven.plugins.publicxarrepo;
+
+import com.evolvedbinary.j8fu.lazy.LazyVal;
+import com.sun.net.httpserver.HttpServer;
+import org.apache.maven.api.plugin.testing.InjectMojo;
+import org.apache.maven.api.plugin.testing.MojoTest;
+import org.apache.maven.plugin.MojoFailureException;
+import org.junit.jupiter.api.Test;
+import org.apache.maven.settings.Proxy;
+
+import java.net.ProxySelector;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Base64;
+import java.util.Collections;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.exist.maven.plugins.publicxarrepo.ResolveMojoHttpClientTestSupport.PACKAGE_CONTENT;
+import static org.exist.maven.plugins.publicxarrepo.ResolveMojoHttpClientTestSupport.PACKAGE_PATH;
+import static org.exist.maven.plugins.publicxarrepo.ResolveMojoHttpClientTestSupport.lookupConfiguredMojo;
+import static org.exist.maven.plugins.publicxarrepo.ResolveMojoHttpClientTestSupport.packageInfoXml;
+import static org.exist.maven.plugins.publicxarrepo.ResolveMojoHttpClientTestSupport.redirect;
+import static org.exist.maven.plugins.publicxarrepo.ResolveMojoHttpClientTestSupport.respond;
+import static org.exist.maven.plugins.publicxarrepo.ResolveMojoHttpClientTestSupport.serverRepoUri;
+import static org.exist.maven.plugins.publicxarrepo.ResolveMojoHttpClientTestSupport.setField;
+import static org.exist.maven.plugins.publicxarrepo.ResolveMojoHttpClientTestSupport.startRepositoryServer;
+import static org.exist.maven.plugins.publicxarrepo.ResolveMojoHttpClientTestSupport.startServer;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+@MojoTest
+public class ResolveMojoHttpClientTest {
+
+    @Test
+    @InjectMojo(goal = "resolve", pom = "src/test/resources/unit/resolve-basic-test/pom.xml")
+    public void testResolvesMetadataAndPackageThroughRedirects(final ResolveMojo mojo) throws Exception {
+        final AtomicInteger metadataRequests = new AtomicInteger();
+        final AtomicInteger packageRequests = new AtomicInteger();
+        final AtomicInteger redirects = new AtomicInteger();
+        final String infoXml = packageInfoXml();
+        final HttpServer server = startServer(exchange -> {
+            final String path = exchange.getRequestURI().getPath();
+            switch (path) {
+                case "/repo/find":
+                    redirects.incrementAndGet();
+                    redirect(exchange, "/find?" + exchange.getRequestURI().getRawQuery());
+                    break;
+                case "/find":
+                    metadataRequests.incrementAndGet();
+                    respond(exchange, 200, infoXml);
+                    break;
+                case "/repo/public/" + PACKAGE_PATH:
+                    redirects.incrementAndGet();
+                    redirect(exchange, "/public/" + PACKAGE_PATH);
+                    break;
+                case "/public/" + PACKAGE_PATH:
+                    packageRequests.incrementAndGet();
+                    respond(exchange, 200, PACKAGE_CONTENT);
+                    break;
+                default:
+                    respond(exchange, 404, "not found");
+                    break;
+            }
+        });
+
+        try {
+            final Path outputDirectory = Files.createTempDirectory("resolve-http-redirect-test");
+            lookupConfiguredMojo(mojo, serverRepoUri(server), outputDirectory);
+            mojo.execute();
+
+            assertEquals(1, metadataRequests.get());
+            assertEquals(1, packageRequests.get());
+            assertEquals(2, redirects.get());
+            assertEquals(PACKAGE_CONTENT,
+                    Files.readString(outputDirectory.resolve(PACKAGE_PATH)));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @InjectMojo(goal = "resolve", pom = "src/test/resources/unit/resolve-basic-test/pom.xml")
+    public void testRetriesServerErrors(final ResolveMojo mojo) throws Exception {
+        final AtomicInteger metadataRequests = new AtomicInteger();
+        final String infoXml = packageInfoXml();
+        final HttpServer server = startServer(exchange -> {
+            final String path = exchange.getRequestURI().getPath();
+            if ("/repo/find".equals(path)) {
+                if (metadataRequests.incrementAndGet() == 1) {
+                    respond(exchange, 503, "temporarily unavailable");
+                } else {
+                    respond(exchange, 200, infoXml);
+                }
+            } else if (path.equals("/repo/public/" + PACKAGE_PATH)) {
+                respond(exchange, 200, PACKAGE_CONTENT);
+            } else {
+                respond(exchange, 404, "not found");
+            }
+        });
+
+        try {
+            final Path outputDirectory = Files.createTempDirectory("resolve-http-retry-test");
+            lookupConfiguredMojo(mojo, serverRepoUri(server), outputDirectory);
+            mojo.execute();
+
+            assertEquals(2, metadataRequests.get());
+            assertTrue(Files.exists(outputDirectory.resolve(PACKAGE_PATH)));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @InjectMojo(goal = "resolve", pom = "src/test/resources/unit/resolve-basic-test/pom.xml")
+    public void testDoesNotRetryClientErrors(final ResolveMojo mojo) throws Exception {
+        final AtomicInteger metadataRequests = new AtomicInteger();
+        final HttpServer server = startServer(exchange -> {
+            metadataRequests.incrementAndGet();
+            respond(exchange, 404, "not found");
+        });
+
+        try {
+            final Path outputDirectory = Files.createTempDirectory("resolve-http-client-error-test");
+            lookupConfiguredMojo(mojo, serverRepoUri(server), outputDirectory);
+            final MojoFailureException exception = assertThrows(MojoFailureException.class, mojo::execute);
+            assertTrue(exception.getMessage().contains("remote repo is unreachable"));
+            assertEquals(1, metadataRequests.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @InjectMojo(goal = "resolve", pom = "src/test/resources/unit/resolve-basic-test/pom.xml")
+    public void testDoesNotUseAmbientProxyWhenMavenHasNoProxy(final ResolveMojo mojo) throws Exception {
+        final ProxySelector originalProxySelector = ProxySelector.getDefault();
+        ProxySelector.setDefault(ResolveMojoHttpClientTestSupport.unavailableProxySelector());
+        final HttpServer server = startRepositoryServer(packageInfoXml());
+
+        try {
+            final Path outputDirectory = Files.createTempDirectory("resolve-http-no-proxy-test");
+            lookupConfiguredMojo(mojo, serverRepoUri(server), outputDirectory);
+            mojo.execute();
+
+            assertTrue(Files.exists(outputDirectory.resolve(PACKAGE_PATH)));
+        } finally {
+            server.stop(0);
+            ProxySelector.setDefault(originalProxySelector);
+        }
+    }
+
+    @Test
+    @InjectMojo(goal = "resolve", pom = "src/test/resources/unit/resolve-basic-test/pom.xml")
+    public void testUsesMavenProxyAndScopesCredentialsToIt(final ResolveMojo mojo) throws Exception {
+        final String expectedAuthorization = "Basic " + Base64.getEncoder().encodeToString(
+                "proxy-user:proxy-pass".getBytes(StandardCharsets.UTF_8));
+        final AtomicInteger proxyChallenges = new AtomicInteger();
+        final List<String> authorizedPaths = new CopyOnWriteArrayList<>();
+        final String infoXml = packageInfoXml();
+        final HttpServer proxyServer = startServer(exchange -> {
+            final String authorization = exchange.getRequestHeaders().getFirst("Proxy-Authorization");
+            if (!expectedAuthorization.equals(authorization)) {
+                proxyChallenges.incrementAndGet();
+                exchange.getResponseHeaders().add("Proxy-Authenticate", "Basic realm=\"test-proxy\"");
+                exchange.sendResponseHeaders(407, -1);
+                exchange.close();
+                return;
+            }
+
+            final String path = exchange.getRequestURI().getPath();
+            authorizedPaths.add(path);
+            if (path.endsWith("/find")) {
+                respond(exchange, 200, infoXml);
+            } else if (path.endsWith("/public/" + PACKAGE_PATH)) {
+                respond(exchange, 200, PACKAGE_CONTENT);
+            } else {
+                respond(exchange, 404, "not found");
+            }
+        });
+
+        try {
+            final Path outputDirectory = Files.createTempDirectory("resolve-http-proxy-test");
+            lookupConfiguredMojo(mojo, "http://proxy-target.invalid/repo", outputDirectory);
+            final Proxy proxy = new Proxy();
+            proxy.setActive(true);
+            proxy.setProtocol("http");
+            proxy.setHost("127.0.0.1");
+            proxy.setPort(proxyServer.getAddress().getPort());
+            proxy.setUsername("proxy-user");
+            proxy.setPassword("proxy-pass");
+            setField(mojo, "proxies", new LazyVal<>(() -> Collections.singletonList(proxy)));
+
+            mojo.execute();
+
+            assertTrue(proxyChallenges.get() > 0, "proxy should challenge unauthenticated requests");
+            assertTrue(authorizedPaths.contains("/repo/find"));
+            assertTrue(authorizedPaths.contains("/repo/public/" + PACKAGE_PATH));
+            assertTrue(Files.exists(outputDirectory.resolve(PACKAGE_PATH)));
+        } finally {
+            proxyServer.stop(0);
+        }
+    }
+
+}

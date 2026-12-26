@@ -1,10 +1,11 @@
 package org.exist.maven.plugins.publicxarrepo;
 
 
-import com.evolvedbinary.j8fu.function.RunnableE;
-import org.junit.Test;
+import org.junit.jupiter.api.Test;
 
-import static org.junit.Assert.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 public class SemanticVersionTest {
 
@@ -169,12 +170,4 @@ public class SemanticVersionTest {
         assertEquals("27.0.0-RC6.1.3+goodbye", semanticVersion.toString());
     }
 
-    private static <T extends Exception> void assertThrows(final Class<T> clazz, final RunnableE<T> lambda) {
-        try {
-            lambda.run();
-            fail("Excepted " + clazz.getName() + ", but no exception was thrown");
-        } catch (final Exception e) {
-            assertEquals(e.getMessage(), clazz, e.getClass());
-        }
-    }
 }
