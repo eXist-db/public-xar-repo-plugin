@@ -10,7 +10,8 @@ updates:
       test-dependencies:
         dependency-type: development
         patterns:
-          - "junit:*"
+          - "org.junit.jupiter:*"
+          - "org.junit.platform:*"
           - "org.slf4j:*"
           - "org.apache.maven.plugin-testing:*"
           - "org.apache.maven:maven-compat"
@@ -20,9 +21,6 @@ updates:
       maven-plugin-tools:
         patterns:
           - "org.apache.maven.plugin-tools:*"
-      apache-httpclient:
-        patterns:
-          - "org.apache.httpcomponents:*"
       maven-build-plugins:
         patterns:
           - "org.apache.maven.plugins:*"

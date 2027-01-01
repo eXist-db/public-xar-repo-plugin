@@ -1,18 +1,6 @@
 package org.exist.maven.plugins.publicxarrepo;
 
 import com.evolvedbinary.j8fu.lazy.LazyVal;
-import org.apache.http.HttpHost;
-import org.apache.http.HttpResponse;
-import org.apache.http.auth.AuthScope;
-import org.apache.http.auth.UsernamePasswordCredentials;
-import org.apache.http.client.CredentialsProvider;
-import org.apache.http.client.fluent.Executor;
-import org.apache.http.client.fluent.Request;
-import org.apache.http.impl.client.BasicCredentialsProvider;
-import org.apache.http.impl.client.CloseableHttpClient;
-import org.apache.http.impl.client.HttpClientBuilder;
-import org.apache.http.impl.client.HttpClients;
-import org.apache.http.impl.conn.PoolingHttpClientConnectionManager;
 import org.apache.maven.execution.MavenSession;
 import org.apache.maven.plugin.AbstractMojo;
 import org.apache.maven.plugin.MojoExecutionException;
@@ -33,15 +21,25 @@ import javax.xml.parsers.ParserConfigurationException;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.net.Authenticator;
+import java.net.InetSocketAddress;
+import java.net.PasswordAuthentication;
+import java.net.ProxySelector;
+import java.net.SocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
+import java.time.Duration;
+import java.util.Collections;
 import java.util.List;
 import java.util.Optional;
 
-import static org.apache.http.HttpStatus.SC_OK;
 import static org.exist.maven.plugins.publicxarrepo.XmlUtils.DOCUMENT_BUILDER_FACTORY;
 
 @Mojo(name = "resolve", defaultPhase = LifecyclePhase.GENERATE_SOURCES, threadSafe = true, requiresProject = false)
@@ -51,6 +49,17 @@ public class ResolveMojo extends AbstractMojo {
     private static final int SOCKET_TIMEOUT_MS = 30_000;
     private static final int MAX_ATTEMPTS = 3;
     private static final long INITIAL_RETRY_DELAY_MS = 2_000;
+    private static final ProxySelector NO_PROXY_SELECTOR = new ProxySelector() {
+        @Override
+        public List<java.net.Proxy> select(final URI uri) {
+            return Collections.singletonList(java.net.Proxy.NO_PROXY);
+        }
+
+        @Override
+        public void connectFailed(final URI uri, final SocketAddress socketAddress, final IOException exception) {
+            // intentionally empty
+        }
+    };
 
     @Parameter(required = true, defaultValue = "http://exist-db.org/exist/apps/public-repo")
     private String repoUri;
@@ -83,14 +92,7 @@ public class ResolveMojo extends AbstractMojo {
     @Component(role = SettingsDecrypter.class)
     private SettingsDecrypter decrypter;
 
-    private final PoolingHttpClientConnectionManager poolingHttpClientConnectionManager = new PoolingHttpClientConnectionManager();
-
     private final LazyVal<List<Proxy>> proxies = new LazyVal<>(() -> MojoUtils.getProxies(session, decrypter));
-
-
-    public ResolveMojo() {
-        poolingHttpClientConnectionManager.setDefaultMaxPerRoute(15);
-    }
 
     @Override
     public void execute() throws MojoExecutionException, MojoFailureException {
@@ -100,7 +102,7 @@ public class ResolveMojo extends AbstractMojo {
                 throw new MojoFailureException("Each configured package must have a `name` or `abbrev`");
             }
 
-            getLog().info("Attempting to resolve package: " + pkg.toString());
+            getLog().info("Attempting to resolve package: " + pkg);
 
             resolvePackage(pkg);
         }
@@ -138,13 +140,13 @@ public class ResolveMojo extends AbstractMojo {
      * Download the package from the remote repo, validate its checksum, move it
      * into the output directory, and record it in the cache (if enabled).
      *
-     * @param cacheManager the cache manager, or null if caching is disabled.
-     * @param pkg the requested package.
-     * @param pkgInfo the info about the package to download.
+     * @param cacheManager        the cache manager, or null if caching is disabled.
+     * @param pkg                 the requested package.
+     * @param pkgInfo             the info about the package to download.
      * @param outputDirectoryPath the directory to move the package to.
      */
     private void downloadAndStore(@Nullable final CacheManager cacheManager, final Package pkg,
-            final PackageInfo pkgInfo, final Path outputDirectoryPath)
+                                  final PackageInfo pkgInfo, final Path outputDirectoryPath)
             throws MojoExecutionException, MojoFailureException, IOException {
         Path path = downloadPackage(pkgInfo);
 
@@ -168,7 +170,7 @@ public class ResolveMojo extends AbstractMojo {
     private CacheManager newCacheManager() throws IOException {
         final Path cacheDir = Optional.ofNullable(cacheDirectory).map(File::toPath)
                 .orElseGet(() -> Paths.get(this.session.getLocalRepository().getBasedir()).resolve(".cache").resolve("public-xar-repo-plugin"));
-        getLog().debug("Cache is: " + cacheDir.toAbsolutePath().toString());
+        getLog().debug("Cache is: " + cacheDir.toAbsolutePath());
         Files.createDirectories(cacheDir);
         return new CacheManager(cacheDir, getLog());
     }
@@ -178,7 +180,6 @@ public class ResolveMojo extends AbstractMojo {
      * repo cannot be reached, so that the caller can fall back to the cache.
      *
      * @param pkg the package to retrieve info for.
-     *
      * @return the package info, or null if the remote repo is unreachable.
      */
     private @Nullable PackageInfo getPackageInfoOrNull(final Package pkg) {
@@ -193,16 +194,15 @@ public class ResolveMojo extends AbstractMojo {
     /**
      * Attempt to satisfy the package request from the cache.
      *
-     * @param cacheManager the cache manager, or null if caching is disabled.
-     * @param pkg the requested package.
-     * @param pkgInfo the latest info about the package, or null if not available.
+     * @param cacheManager        the cache manager, or null if caching is disabled.
+     * @param pkg                 the requested package.
+     * @param pkgInfo             the latest info about the package, or null if not available.
      * @param outputDirectoryPath the directory to copy the package to.
-     * @param isOffline true if operating in offline mode.
-     *
+     * @param isOffline           true if operating in offline mode.
      * @return true if the package was served from the cache.
      */
     private boolean serveFromCache(@Nullable final CacheManager cacheManager, final Package pkg,
-            @Nullable final PackageInfo pkgInfo, final Path outputDirectoryPath, final boolean isOffline)
+                                   @Nullable final PackageInfo pkgInfo, final Path outputDirectoryPath, final boolean isOffline)
             throws IOException {
         final Path path = cacheManager != null ? cacheManager.get(pkg, pkgInfo) : null;
         if (path == null) {
@@ -224,41 +224,46 @@ public class ResolveMojo extends AbstractMojo {
         return true;
     }
 
-    private Path moveFile(Path source, Path target) throws IOException {
+    private Path moveFile(final Path source, final Path target) throws IOException {
         try {
             return Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException notSupported) {
+        } catch (final AtomicMoveNotSupportedException notSupported) {
             getLog().debug("Atomic move from: " + source + " to " + target + " failed. Retrying with non-atomic move...");
             return Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
-    private CloseableHttpClient buildHttpClient(@Nullable final Proxy proxy) {
-        final HttpClientBuilder clientBuilder = HttpClients
-                .custom()
-                .setConnectionManager(poolingHttpClientConnectionManager);
+    private HttpClient buildHttpClient(@Nullable final Proxy proxy) {
+        final HttpClient.Builder clientBuilder = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofMillis(CONNECT_TIMEOUT_MS))
+                .followRedirects(HttpClient.Redirect.ALWAYS)
+                .proxy(proxy == null
+                        ? NO_PROXY_SELECTOR
+                        : ProxySelector.of(new InetSocketAddress(proxy.getHost(), proxy.getPort())));
 
         if (proxy != null && proxy.getUsername() != null && !proxy.getUsername().isEmpty()) {
-            final CredentialsProvider credentialsProvider = new BasicCredentialsProvider();
-            credentialsProvider.setCredentials(
-                    new AuthScope(proxy.getHost(), proxy.getPort()),
-                    new UsernamePasswordCredentials(proxy.getUsername(), proxy.getPassword())
-            );
-            clientBuilder.setDefaultCredentialsProvider(credentialsProvider);
+            final String password = proxy.getPassword() == null ? "" : proxy.getPassword();
+            clientBuilder.authenticator(new Authenticator() {
+                @Override
+                protected PasswordAuthentication getPasswordAuthentication() {
+                    if (getRequestorType() != RequestorType.PROXY
+                            || !proxy.getHost().equalsIgnoreCase(getRequestingHost())
+                            || proxy.getPort() != getRequestingPort()) {
+                        return null;
+                    }
+                    return new PasswordAuthentication(proxy.getUsername(), password.toCharArray());
+                }
+            });
         }
 
         return clientBuilder.build();
     }
 
-    private Request buildGetRequest(@Nullable final Proxy proxy, final String uri) {
-        Request request = Request.Get(uri)
-                .connectTimeout(CONNECT_TIMEOUT_MS)
-                .socketTimeout(SOCKET_TIMEOUT_MS);
-        if (proxy != null) {
-            final HttpHost proxyHttpHost = new HttpHost(proxy.getHost(), proxy.getPort());
-            request = request.viaProxy(proxyHttpHost);
-        }
-        return request;
+    private HttpRequest buildGetRequest(final String uri) {
+        return HttpRequest.newBuilder(URI.create(uri))
+                .timeout(Duration.ofMillis(SOCKET_TIMEOUT_MS))
+                .GET()
+                .build();
     }
 
     /**
@@ -266,27 +271,28 @@ public class ResolveMojo extends AbstractMojo {
      * with exponential backoff. Non-5xx responses (including 404) are considered
      * definitive and returned to the caller without retrying.
      *
-     * @param executor the HTTP executor to use.
-     * @param proxy the proxy to route the request via, or null.
-     * @param uri the URI to GET.
-     *
+     * @param client the HTTP client to use.
+     * @param uri    the URI to GET.
      * @return the HTTP response.
-     *
      * @throws IOException if all attempts fail with an I/O error or server error.
      */
-    private HttpResponse executeWithRetry(final Executor executor, @Nullable final Proxy proxy, final String uri) throws IOException {
+    private HttpResponse<InputStream> executeWithRetry(final HttpClient client, final String uri) throws IOException {
         IOException lastIoException = null;
         String lastError = null;
         long delay = INITIAL_RETRY_DELAY_MS;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
-                final HttpResponse response = executor.execute(buildGetRequest(proxy, uri)).returnResponse();
-                final int statusCode = response.getStatusLine().getStatusCode();
+                final HttpResponse<InputStream> response = client.send(buildGetRequest(uri), HttpResponse.BodyHandlers.ofInputStream());
+                final int statusCode = response.statusCode();
                 if (statusCode < 500) {
                     return response;
                 }
+                response.body().close();
                 lastIoException = null;
                 lastError = "HTTP " + statusCode;
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IOException("Interrupted while requesting: " + uri, e);
             } catch (final IOException e) {
                 lastIoException = e;
                 lastError = e.getMessage();
@@ -314,20 +320,19 @@ public class ResolveMojo extends AbstractMojo {
             final String uri = getFindUri(pkg) + "&info=true";
             @Nullable final Proxy proxy = MojoUtils.getProxyForUrl(proxies.get(), uri);
 
-            final CloseableHttpClient client = buildHttpClient(proxy);
-            final Executor executor = Executor.newInstance(client);
+            final HttpClient client = buildHttpClient(proxy);
 
-            final HttpResponse response = executeWithRetry(executor, proxy, uri);
-            if (response.getStatusLine().getStatusCode() != SC_OK) {
-                getLog().error("Received HTTP " + response.getStatusLine().getStatusCode() + " when trying to access: " + uri);
-                throw new MojoExecutionException("Unable to get package info");
-            }
+            final HttpResponse<InputStream> response = executeWithRetry(client, uri);
 
             final DocumentBuilder builder = DOCUMENT_BUILDER_FACTORY.newDocumentBuilder();
-            try (final InputStream is = response.getEntity().getContent()) {
+            try (final InputStream is = response.body()) {
+                if (response.statusCode() != 200) {
+                    getLog().error("Received HTTP " + response.statusCode() + " when trying to access: " + uri);
+                    throw new MojoExecutionException("Unable to get package info");
+                }
                 final Document document = builder.parse(is);
                 final Element root = document.getDocumentElement();
-                if (root == null || !root.getLocalName().equals("found")) {
+                if (root == null || !"found".equals(root.getLocalName())) {
                     throw new MojoExecutionException("Received package info is invalid");
                 }
 
@@ -375,18 +380,16 @@ public class ResolveMojo extends AbstractMojo {
             final String uri = getPackageUri(pkgInfo);
             @Nullable final Proxy proxy = MojoUtils.getProxyForUrl(proxies.get(), uri);
 
-            final CloseableHttpClient client = buildHttpClient(proxy);
-            final Executor executor = Executor.newInstance(client);
+            final HttpClient client = buildHttpClient(proxy);
 
             getLog().info("Downloading " + uri);
-            final HttpResponse response = executeWithRetry(executor, proxy, uri);
-            if (response.getStatusLine().getStatusCode() != SC_OK) {
-                getLog().error("Received HTTP " + response.getStatusLine().getStatusCode() + " when trying to access: " + uri);
-                throw new MojoExecutionException("Unable to download package: " + pkgInfo.getPath());
-            }
-
-            final Path tmpFile = Files.createTempFile(pkgInfo.getPath(), ".tmp");
-            try (final InputStream is = response.getEntity().getContent()) {
+            final HttpResponse<InputStream> response = executeWithRetry(client, uri);
+            try (final InputStream is = response.body()) {
+                if (response.statusCode() != 200) {
+                    getLog().error("Received HTTP " + response.statusCode() + " when trying to access: " + uri);
+                    throw new MojoExecutionException("Unable to download package: " + pkgInfo.getPath());
+                }
+                final Path tmpFile = Files.createTempFile(pkgInfo.getPath(), ".tmp");
                 Files.copy(is, tmpFile, StandardCopyOption.REPLACE_EXISTING);
                 return tmpFile;
             }
@@ -396,11 +399,10 @@ public class ResolveMojo extends AbstractMojo {
     }
 
     protected String getPackageUri(final PackageInfo pkgInfo) {
-        final StringBuilder builder = new StringBuilder();
-        builder.append(getRepoUri());
-        builder.append("/public/");
-        builder.append(pkgInfo.getPath());
-        return builder.toString();
+        String builder = getRepoUri() +
+                "/public/" +
+                pkgInfo.getPath();
+        return builder;
     }
 
     protected String getRepoUri() {

@@ -16,11 +16,23 @@ import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.ParserConfigurationException;
 import javax.xml.transform.TransformerException;
 import javax.xml.transform.stream.StreamResult;
-import java.io.*;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.RandomAccessFile;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
 
 import static com.evolvedbinary.j8fu.Either.Left;
 import static com.evolvedbinary.j8fu.Either.Right;
@@ -29,8 +41,8 @@ import static org.exist.maven.plugins.publicxarrepo.PackageInfo.METADATA_FILE_EX
 import static org.exist.maven.plugins.publicxarrepo.XmlUtils.DOCUMENT_BUILDER_FACTORY;
 
 /**
- * Just a mapping from either {@link Package#abbrev} or {@link Package#name} to {@link PackageInfo#path}.
- *
+ * Just a mapping from either {@link Package#getAbbrev()} or {@link Package#getName()} to {@link PackageInfo#getPath()}.
+ * <p>
  * Used by the {@link CacheManager}.
  */
 public class PackageDb {
@@ -47,6 +59,7 @@ public class PackageDb {
         try (final FileInputStream is = new FileInputStream(packageDb.toFile())) {
             final List<PackageInfo> packageInfos = new ArrayList<>();
 
+            // DW: can this be put into try-with-resources?
             final FileLock lock = is.getChannel().lock(0L, Long.MAX_VALUE, true);
             try {
                 withPackages(is, packageElem -> {
@@ -56,7 +69,7 @@ public class PackageDb {
                     if (abbrevName.getName().isPresent()) {
                         matches = abbrevName.getName().get().equals(packageElem.getAttribute("name"));
                     }
-                    if (matches == false && abbrevName.getAbbrev().isPresent()) {
+                    if (!matches && abbrevName.getAbbrev().isPresent()) {
                         matches = abbrevName.getAbbrev().get().equals(packageElem.getAttribute("abbrev"));
                     }
 
@@ -90,6 +103,8 @@ public class PackageDb {
         final Path packageDb = dir.resolve(PACKAGE_DB_FILENAME);
 
         try (final RandomAccessFile randomAccessFile = new RandomAccessFile(packageDb.toFile(), "rw")) {
+
+            // DW: can this be put into try-with-resources?
             final FileLock lock = randomAccessFile.getChannel().lock();
             try {
 
@@ -97,7 +112,7 @@ public class PackageDb {
                 final Map<Either<String, String>, Set<String>> db;
                 if (randomAccessFile.length() > 0) {
                     // NOTE: no need to close as opened on file descriptor, we also shield against loadDb closing the stream
-                    final InputStream is = new CloseShieldInputStream(new FileInputStream(randomAccessFile.getFD()));
+                    final InputStream is = CloseShieldInputStream.wrap(new FileInputStream(randomAccessFile.getFD()));
                     db = loadDb(is);
                 } else {
                     // new db
@@ -139,11 +154,7 @@ public class PackageDb {
 
     private static void addToDb(final Map<Either<String, String>, Set<String>> db,
             final Either<String, String> key, final PackageInfo pkgInfo) {
-        Set<String> currentEntry = db.get(key);
-        if (currentEntry == null) {
-            currentEntry = new LinkedHashSet<>();
-            db.put(key, currentEntry);
-        }
+        final Set<String> currentEntry = db.computeIfAbsent(key, k -> new LinkedHashSet<>());
         currentEntry.add(pkgInfo.getPath() + METADATA_FILE_EXTENSION);
     }
 

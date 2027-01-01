@@ -45,7 +45,7 @@ public class MojoUtils {
         }
 
         final URI uri = URI.create(requestUrl);
-        for (Proxy proxy : proxies) {
+        for (final Proxy proxy : proxies) {
             if (!isNonProxyHost(proxy, uri.getHost())) {
                 return proxy;
             }
@@ -56,7 +56,7 @@ public class MojoUtils {
 
     private static boolean isNonProxyHost(final Proxy proxy, final String host) {
         final String nonProxyHosts  = proxy.getNonProxyHosts();
-        if (host != null && nonProxyHosts != null && nonProxyHosts.length() > 0) {
+        if (host != null && nonProxyHosts != null && !nonProxyHosts.isEmpty()) {
             for (final StringTokenizer tokenizer = new StringTokenizer(nonProxyHosts, "|"); tokenizer.hasMoreTokens(); ) {
                 String pattern = tokenizer.nextToken();
                 pattern = pattern.replace(".", "\\.").replace("*", ".*");

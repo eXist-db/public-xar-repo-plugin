@@ -9,6 +9,7 @@ import javax.xml.transform.TransformerException;
 import javax.xml.transform.stream.StreamResult;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -121,13 +122,12 @@ public class CacheManager {
 
     public void put(final Package pkg, final PackageInfo pkgInfo, final Path path) throws IOException {
         final Path destFile = dir.resolve(path.getFileName());
-        try (final FileOutputStream os = new FileOutputStream(destFile.toFile(), false)) {
-            final FileLock lock = os.getChannel().lock();
-            try {
+        try (final FileOutputStream os = new FileOutputStream(destFile.toFile(), false);
+             final FileChannel channel = os.getChannel()) {
+
+            try (final FileLock lock = channel.lock()) {
                 Files.copy(path, os);
                 serialize(pkgInfo, destFile.resolveSibling(destFile.getFileName().toString() + METADATA_FILE_EXTENSION));
-            } finally {
-                lock.close();
             }
         }
         PackageDb.addPackageInfo(dir, getAbbrevAndOrName(pkg), pkgInfo);

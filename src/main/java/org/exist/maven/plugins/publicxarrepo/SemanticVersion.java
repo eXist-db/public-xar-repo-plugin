@@ -5,9 +5,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Parser fro Semantic Versioning 2.0.0
- *
- * See https://semver.org/
+ * Parser for Semantic Versioning 2.0.0
+ * <p>
+ * <a href="See">https://semver.</a>org/
  *
  * @author <a href="mailto:adam@evolvedbinary.com">Adam Retter</a>
  */
